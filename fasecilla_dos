@@ -1,0 +1,292 @@
+# Fase 2: El fichero del atacante
+
+## 1. El problema
+
+Revisando lo que hizo el atacante después de entrar al servidor, encontramos un fichero que se dejó olvidado: `fase2.bin`. Está cifrado, así que abierto tal cual solo se ve basura.
+
+Sabíamos dos cosas:
+
+- Está cifrado con un **XOR de palabra clave**, el que vimos en clase.
+- La clave es una de las palabras del diccionario de español que nos dieron (`diccionario_fase2.txt`).
+
+No sabíamos cuál de todas era, así que había que hacer un programa en C++ que las probara todas y decidiera solo cuál es la buena.
+
+## 2. Qué es el XOR de palabra clave
+
+XOR (`^` en C++) es una operación que compara dos bits: si son iguales da 0 y si son distintos da 1.
+
+| A | B | A XOR B |
+|---|---|---------|
+| 0 | 0 | 0 |
+| 0 | 1 | 1 |
+| 1 | 0 | 1 |
+| 1 | 1 | 0 |
+
+Para cifrar un texto, se hace XOR de cada letra del mensaje con una letra de la clave. Como la clave normalmente es más corta que el mensaje, se va repitiendo. Por ejemplo, con la clave `sol`:
+
+```
+Mensaje: H o l a   m u n d o
+Clave:   s o l s o l s o l s
+```
+
+Por ejemplo, la `H` es el 72 en ASCII (`01001000`) y la `s` es el 115 (`01110011`):
+
+```
+  01001000   (H)
+^ 01110011   (s)
+----------
+  00111011   (59, que es el carácter ';')
+```
+
+Lo importante del XOR es que **es simétrico**: si vuelves a hacer XOR con la misma clave, recuperas el original . Por eso cifrar y descifrar es exactamente la misma operación, y con una sola función nos vale para las dos cosas.
+
+## 3. Cómo implementamos el descifrado
+
+Primero leemos `fase2.bin` entero y lo guardamos en un `string`. Lo abrimos con `ios::binary` porque es un fichero binario. Si no, en Windows algunos bytes (como los saltos de línea) se pueden modificar al leerlos y el descifrado saldría mal. Lo leemos byte a byte con `get(c)`, que no se salta nada.
+
+Después, para descifrar con una clave, recorremos el texto cifrado y a cada byte le hacemos XOR con la letra de la clave que le toca:
+
+```cpp
+char letraClave = clave[i % clave.length()];
+char letraOriginal = letraCifrada ^ letraClave;
+```
+
+El `%` (resto de la división) es lo que hace que la clave se repita. Con una clave de 3 letras, las posiciones 0, 1, 2, 3, 4, 5... dan 0, 1, 2, 0, 1, 2..., así que siempre cogemos una letra válida de la clave.
+
+El XOR lo hemos programado nosotros, sin usar ninguna librería de cifrado.
+
+## 4. Cómo programamos el ataque de diccionario
+
+Un ataque de diccionario consiste en probar como clave todas las palabras de una lista, una detrás de otra, hasta dar con la buena.
+
+El programa abre `diccionario_fase2.txt` con `ifstream` y lo lee línea a línea con `getline`. Cada línea es una palabra, y con cada una:
+
+1. Le quita el `\r` del final si lo tiene. Si el diccionario tiene saltos de línea de Windows, `getline` deja un `\r` al final de cada palabra, y entonces la clave tendría una letra de más y nunca funcionaría.
+2. Se salta las líneas vacías.
+3. Descifra el fichero entero usando esa palabra como clave.
+4. Comprueba si el resultado es texto legible en español (lo explicamos en el siguiente apartado).
+5. Si lo es, guarda la clave y el mensaje y para con `break`. Si no, pasa a la siguiente palabra.
+
+Nosotros no le decimos al programa cuál es la clave en ningún momento: las prueba todas él solo.
+
+## 5. Cómo decide el programa cuál es el texto legible
+
+Esta era la parte más difícil. Cuando se descifra con una clave equivocada, el resultado es basura: bytes al azar, y muchos de ellos son caracteres de control que no se pueden imprimir. Con la clave buena sale texto normal. El programa hace dos comprobaciones y solo da por buena una clave si se cumplen **las dos**:
+
+**1. Todos los caracteres tienen que ser imprimibles.** Recorremos el texto descifrado y contamos los caracteres válidos:
+
+- Los de código ASCII 32 o mayor (letras, números, espacios, signos de puntuación). Usamos `unsigned char` para que los bytes vayan de 0 a 255 y no salgan negativos, porque las tildes y la ñ son bytes mayores de 127.
+- Los saltos de línea (`\n`, `\r`) y los tabuladores (`\t`), que pueden aparecer en un texto normal.
+
+Si el número de caracteres válidos es igual al largo del texto, es que no hay ni un carácter basura. Con una clave equivocada es casi imposible, porque en un texto largo siempre acaba saliendo algún byte de control.
+
+**2. Tiene que contener palabras típicas del español.** Buscamos `" de "`, `" la "`, `" el "` y `" que "`, que son de las palabras más frecuentes del idioma y aparecen en casi cualquier frase. Las buscamos con espacios a los lados para que sean palabras sueltas y no trozos de otra palabra.
+
+La primera comprobación descarta la basura y la segunda asegura que el texto está en español. Que una clave equivocada pase las dos a la vez es prácticamente imposible.
+
+## 6. Resultado
+
+Al ejecutar el programa obtuvimos esto:
+
+```
+Palabras probadas del diccionario: 504
+
+INFORME FINAL FASE 2
+Clave encontrada: pista
+
+Mensaje descifrado:
+
+Si estas leyendo esto es que has encontrado mi nota.
+Fuiste tu quien me abrio la puerta sin darte cuenta.
+Me he llevado la tabla de usuarios completa de tu servidor.
+Cuando la encuentres, sabras que esto no ha terminado.
+Codigo para seguir: FASE3-765304
+Firmado: Spectre9
+```
+
+| Dato | Resultado    |
+|------|--------------|
+| Palabras probadas | 504          |
+| Clave encontrada | pista        |
+| Código para la Fase 3 | FASE3-765304 |
+| Firma del atacante | Spectre9     |
+
+### Mensaje descifrado
+
+```
+Si estas leyendo esto es que has encontrado mi nota.
+Fuiste tu quien me abrio la puerta sin darte cuenta.
+Me he llevado la tabla de usuarios completa de tu servidor.
+Cuando la encuentres, sabras que esto no ha terminado.
+Codigo para seguir: FASE3-765304
+Firmado: Spectre9
+```
+En el mensaje, el atacante presume de haberse llevado la tabla de usuarios completa del servidor y avisa de que "esto no ha terminado". Nos deja el código `FASE3-765304` para seguir y firma como **Spectre9**. Ese alias es importante, porque en la Fase 3 nos servirá para reconocer la cuenta que se creó como puerta trasera.
+## 7. Compilación y ejecución
+
+Compilamos con este CMakefile:
+
+```cmakefile
+cmake_minimum_required(VERSION 3.26)
+project(untitled1)
+
+set(CMAKE_CXX_STANDARD 17)
+
+add_executable(untitled1 main.cpp)
+```
+
+Los ficheros `fase2.bin` y `diccionario_fase2.txt` tienen que estar en la misma carpeta desde la que se ejecuta el programa.
+
+## 8. Código fuente
+
+```cpp
+// Fase 2 - Operacion Cuervo
+// Este programa descifra el fichero fase2.bin, que esta cifrado con un
+// XOR de palabra clave. No sabemos la clave, pero sabemos que es una de
+// las palabras de diccionario_fase2.txt. Asi que probamos todas una a una
+// y nos quedamos con la que da un texto en español
+
+#include <fstream>
+#include <iostream>
+#include <string>
+
+using namespace std;
+
+int main() {
+//LEER EL ARCHIVO CIFRADO (fase2.bin)
+// Lo abrimos con ios::binary porque es un fichero binario, no texto normal.
+// Si no ponemos binary, en Windows algunos bytes se pueden cambiar al leerlos
+// (por ejemplo los saltos de linea) y el descifrado saldria mal
+ifstream archivoBin("fase2.bin", ios::binary);
+
+if (!archivoBin) {
+cerr << "Error: No se pudo abrir fase2.bin\n";
+return 1;
+}
+
+// Guardamos todo el contenido letra por letra en un string
+// get(c) lee un solo byte cada vez, sin saltarse nada (ni espacios ni
+// saltos de linea), que es justo lo que queremos con un fichero cifrado
+string textoCifrado = "";
+char c;
+while (archivoBin.get(c)) {
+textoCifrado += c;
+}
+archivoBin.close();
+
+// ABRIR EL DICCIONARIO DE POSIBLES CLAVES
+// Este si es un fichero de texto normal: una palabra por linea, como hicimos antes
+ifstream archivoDic("diccionario_fase2.txt");
+
+if (!archivoDic) {
+cerr << "Error: No se pudo abrir diccionario_fase2.txt\n";
+return 1;
+}
+
+string clave;                // la palabra que estamos probando ahora
+string claveEncontrada = ""; // aqui guardaremos la clave buena
+string mensajeFinal = "";    // y aqui el mensaje descifrado con ella
+int palabrasProbadas = 0;    // contador de palabras probadas
+
+//PROBAR CADA PALABRA COMO CLAVE
+// Cada vuelta del while coge una palabra del diccionario y la prueba
+while (getline(archivoDic, clave)) {
+// Si el diccionario tiene saltos de linea de Windows (\r\n), getline
+// quita el \n pero deja el \r al final. Si no lo quitamos, la clave
+// tendria una letra de mas y el descifrado nunca saldria bien
+if (clave.length() > 0 && clave[clave.length() - 1] == '\r') {
+clave = clave.substr(0, clave.length() - 1);
+}
+
+// Si la linea esta vacia, pasamos a la siguiente palabra
+// (ademas, una clave vacia haria que el % de abajo dividiera entre 0)
+if (clave.length() == 0) {
+continue;
+}
+
+palabrasProbadas++;
+
+//DESCIFRADO XOR DE PALABRA CLAVE
+// Cada letra del texto cifrado se hace XOR con una letra de la clave.
+// Como la clave es mas corta que el texto, se va repitiendo:
+// con la clave "sol": s o l s o l s o l ...
+// El XOR es simetrico: si haces XOR dos veces con la misma clave
+// vuelves al original, asi que cifrar y descifrar es la misma operacion
+string textoDescifrado = "";
+
+for (int i = 0; i < textoCifrado.length(); i++) {
+// Cogemos la letra cifrada en la posicion i
+char letraCifrada = textoCifrado[i];
+
+// Cogemos la letra de la clave que toca. El % (resto de la division)
+// hace que la clave se repita en bucle: con una clave de 3 letras,
+// i = 0,1,2,3,4,5... da 0,1,2,0,1,2...
+char letraClave = clave[i % clave.length()];
+
+// Aplicamos la operacion XOR (^) para descifrar esa letra
+char letraOriginal = letraCifrada ^ letraClave;
+
+textoDescifrado += letraOriginal;
+}
+
+// COMPROBAR SI EL TEXTO TIENE SENTIDO EN ESPAÑOL
+// Con la clave mala sale basura: muchos caracteres raros que no se
+// pueden imprimir. Con la buena sale texto normal. Lo comprobamos
+// de dos formas a la vez para no equivocarnos.
+
+// Primero contamos cuantas letras son caracteres normales (no basura de control)
+int caracteresValidos = 0;
+
+for (int i = 0; i < textoDescifrado.length(); i++) {
+// unsigned char para que los bytes vayan de 0 a 255 y no salgan
+// negativos (las tildes y la ñ son bytes mayores de 127)
+unsigned char letra = textoDescifrado[i];
+
+// Los codigos ASCII >= 32 son letras, numeros, espacios y signos normales.
+// Los menores de 32 son caracteres de control (basura), menos
+// los saltos de linea (\n, \r) y tabuladores (\t), que si permitimos
+if (letra >= 32 || letra == '\n' || letra == '\r' || letra == '\t') {
+caracteresValidos++;
+}
+}
+
+// Segundo: miramos si contiene palabras tipicas del español.
+// Las buscamos con espacios a los lados para que sean palabras sueltas
+// y no trozos de otra palabra. Es casi imposible que un texto basura
+// tenga todo legible Y ademas alguna de estas palabras
+bool tienePalabrasEspanol = false;
+if (textoDescifrado.find(" de ") != -1 ||
+textoDescifrado.find(" la ") != -1 ||
+textoDescifrado.find(" el ") != -1 ||
+textoDescifrado.find(" que ") != -1) {
+tienePalabrasEspanol = true;
+}
+
+// Si TODOS los caracteres son legibles Y aparecen palabras en español, ¡la encontramos!
+if (caracteresValidos == textoDescifrado.length() && tienePalabrasEspanol) {
+claveEncontrada = clave;
+mensajeFinal = textoDescifrado;
+break; // Ya no hace falta seguir buscando en el diccionario
+}
+}
+
+archivoDic.close();
+
+// MOSTRAR EL INFORME FINAL POR PANTALLA
+cout << "Palabras probadas del diccionario: " << palabrasProbadas << "\n\n";
+
+// Si claveEncontrada sigue vacia es que ninguna palabra ha funcionado
+if (claveEncontrada != "") {
+cout << "INFORME FINAL FASE 2" << '\n';
+cout << "Clave encontrada: " << claveEncontrada << "\n\n";
+cout << "Mensaje descifrado:\n";
+cout << "                                        \n";
+cout << mensajeFinal << '\n';
+cout << "                                        \n";
+} else {
+cout << "No se encontro ninguna clave valida.\n";
+}
+
+return 0;
+}
+```
