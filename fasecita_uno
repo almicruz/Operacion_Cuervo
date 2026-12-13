@@ -1,1 +1,292 @@
+# Fase 1: El rastro en los registros
 
+## 1. El problema
+
+Un atacante ha conseguido entrar por la noche en uno de los servidores de la empresa. Lo único que tenemos es el registro de accesos de esa máquina (`fase1.log`, un `auth.log` de Linux). Son miles de líneas donde se mezclan accesos normales de los empleados, el rastro del ataque, ruido y alguna línea corrupta.
+
+Nuestro trabajo era hacer un programa en C++ que leyera ese log y sacara:
+
+- La IP desde la que se hizo el ataque.
+- La hora exacta a la que entró (HH:MM).
+- Con qué usuario entró.
+
+## 2. Cómo identificamos al atacante
+
+### Qué buscábamos y por qué
+
+En un `auth.log` cada intento de entrar por SSH deja una línea. Nos interesaban dos tipos:
+
+- **Intento fallido**, cuando alguien pone mal la contraseña:
+  `Nov 03 19:51:34 server sshd[1293]: Failed password for test from 59.232.31.49 port 13632 ssh2`
+- **Acceso correcto**, cuando alguien entra:
+  `Nov 03 20:34:49 server sshd[1179]: Accepted password for lmolina from 66.88.188.22 port 34271 ssh2
+`
+
+Un ataque de fuerza bruta consiste en probar muchísimas contraseñas desde la misma IP hasta acertar. Por eso el atacante tiene que cumplir dos cosas a la vez:
+
+1. Tener **muchísimos intentos fallidos**.
+2. **Acabar entrando** con un `Accepted password`.
+
+Con esto descartamos a la gente que no es el atacante:
+
+- **Usuarios normales:** entran a la primera o fallan una o dos veces, porque se equivocan al escribir.
+- **IPs que lo intentan pero nunca entran:** fallan mucho pero no tienen ningún `Accepted password`, así que no han llegado a entrar.
+
+### La IP que lo intenta pero no entra
+
+En el log también aparece la IP `59.232.31.49` con varios intentos fallidos entre las 19:03 y las 19:55, probando usuarios típicos como `root`, `admin` y `test`:
+
+    Nov 03 19:03:56 server sshd[1289]: Failed password for root from 59.232.31.49 port 5979 ssh2
+    Nov 03 19:09:22 server sshd[1319]: Failed password for admin from 59.232.31.49 port 24532 ssh2
+
+Esta IP nunca tiene un `Accepted password`, así que no llegó a entrar y no es el atacante. Por eso nuestro programa no busca solo la IP con más fallos, sino la que tiene fallos **y además** consigue entrar.
+
+### Cómo lo hace el programa
+
+1. **Abre el log con `ifstream`** y lo lee línea a línea con `getline`. Si no puede abrirlo, muestra un error y termina.
+2. **Descarta las líneas muy cortas** (menos de 16 caracteres). Solo la fecha y la hora ya ocupan 15, así que una línea más corta es ruido o está corrupta.
+3. **Si la línea tiene `Failed password for`**, saca la IP con `find` y `substr`. La IP siempre está entre `" from "` y `" port "`, así que buscamos esas dos posiciones y recortamos lo que hay en medio. Si la IP ya estaba apuntada le sumamos un fallo; si es nueva, la añadimos con 1 fallo.
+4. **Si la línea tiene `Accepted password for`**, saca la IP de la misma forma, el usuario (entre `"Accepted password for "` y `" from "`) y la hora (posición 7, 5 caracteres: `03:14`). Lo guardamos todo.
+5. **Cruza las dos listas.** Compara cada IP que ha fallado con cada IP que ha entrado. Si coinciden, se queda con la que más fallos tenga. Esa es la del atacante.
+6. **Muestra el informe**: IP, número de intentos fallidos, hora de la intrusión y usuario comprometido.
+
+### Por qué usamos vector
+
+Para guardar los datos usamos `vector` de la STL en vez de arrays normales. Funciona igual que un array (se accede con `[i]`), pero es un contenedor de la librería estándar que gestiona su propia memoria.
+
+Usamos vectores "en paralelo": la IP que está en `ipsFallidas[3]` tiene sus fallos en `numeroFallos[3]`. Lo mismo pasa con `ipsQueEntran`, `usuariosQueEntran` y `horasQueEntran`, que guardan los datos de cada acceso correcto en la misma posición.
+
+### Comprobaciones para las líneas corruptas
+
+Antes de recortar con `substr` comprobamos que `find` haya encontrado `" from "` y `" port "`. Si una línea viene cortada y le falta alguna de las dos, no la usamos. Así el programa no se rompe ni saca datos basura.
+
+## 3. Qué descubrimos en nuestro log
+
+Al ejecutar el programa sobre nuestro `fase1.log` obtuvimos esto:
+
+
+
+| Dato                  | Resultado              |
+|-----------------------|------------------------|
+| IP del atacante       | 14.66.203.246                  |
+| Intentos fallidos     | 349            |
+| Hora de la intrusión  | 03:21                |
+| Usuario comprometido  | administrator            |
+
+
+### Qué hizo nada más entrar
+
+Buscando en el log las líneas que van justo después de su acceso, vimos lo siguiente:
+
+```
+Nov 03 03:21:53 server sshd[2693]: Accepted password for administrator from 14.66.203.246 port 49046 ssh2
+```
+Tras entrar a las 03:21:53 como administrator, el atacante deja de hacer intentos: no vuelve a aparecer ningún fallo desde su IP, lo que confirma que el ataque de fuerza bruta terminó con éxito. El auth.log solo registra los accesos, no los comandos que se ejecutan dentro de la sesión, así que no aparece qué hizo dentro. Sin embargo, al revisar el servidor encontramos un fichero que se dejó olvidado (fase2.bin), que analizamos en la Fase 2.
+
+
+## 4. Compilación y ejecución
+
+Compilamos con un CMakefile sencillo:
+
+```Cmakefile
+cmake_minimum_required(VERSION 3.26)
+project(untitled)
+
+set(CMAKE_CXX_STANDARD 17)
+
+add_executable(untitled main.cpp)
+```
+
+El fichero `fase1.log` tiene que estar en la misma carpeta desde la que se ejecuta el programa.
+
+## 5. Código fuente
+
+```cpp
+// Fase 1 - Operacion Cuervo
+// Este programa lee el fichero fase1.log (el registro de accesos del
+// servidor) y busca al atacante: la IP que falla muchisimas veces la
+// contraseña y que al final consigue entrar.
+// Al acabar muestra la IP, cuantas veces fallo, a que hora entro y
+// con que usuario.
+
+
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
+
+using namespace std;
+
+
+int main () {
+    // Abrimos el fichero del log para leerlo
+    ifstream archivo("fase1.log");
+
+    // Si no se ha podido abrir (no existe o esta en otra carpeta),
+    // avisamos y salimos. return 1 significa que algo ha ido mal
+    //AVISO para que te lea el archivo y no te salga fallo al ejecutar porque no
+    // lo ha encontrado tienes que meterte en las tres lineas, mterete a run
+    //edit configurations y de ahi en work directory pones la ruta hasta donde tengas el archivo
+    if (!archivo) {
+        cerr << "Error: No se pudo abrir fase1.log\n";
+        return 1;
+    }
+
+    // VAMOS CON LAS VARIABLES DONDE VAMOS GUARDANDO LOS DATOS
+    // IPs que han fallado la contraseña y cuantas veces ha fallado cada una.
+    // Los dos vectores van en paralelo: la IP de ipsFallidas[3] tiene sus fallos en numeroFallos[3]
+    // Empiezan vacios y van creciendo con push_back segun aparecen IPs nuevas
+    vector<string> ipsFallidas;
+    vector<int> numeroFallos;
+    int totalFallidas = 0; // Cuantas IPs distintas llevamos guardadas
+
+    // Accesos que han salido bien: de cada uno guardamos la IP, el
+    // usuario con el que entro y la hora. Tambien van en paralelo
+    vector<string> ipsQueEntran;
+    vector<string> usuariosQueEntran;
+    vector<string> horasQueEntran;
+    int totalExitos = 0; // Cuantos accesos con exito llevamos guardados
+
+    string linea;         // aqui va cayendo cada linea que leemos
+    int totalLineas = 0;  // contador de lineas leidas
+
+
+    // LEEMOS EL LOG LINEA A LINEA
+    // el getline coge una linea entera del fichero y la mete en "linea".
+    // El while se repite hasta que no quedan lineas
+
+    while (getline(archivo, linea)) {
+        totalLineas++;
+
+        // Si la linea es muy corta, es ruido o esta corrupta
+        // pasamos de ella. Solo la fecha y la hora ya ocupan 15
+        // caracteres ("Nov 03 03:21:53"), asi que una linea de login
+        // tiene que ser mas larga
+        if (linea.length() >= 16) {
+
+            // INTENTOS FALLIDOS
+            // Las lineas que buscamos son de este estilo:
+            // Nov 03 03:21:51 server sshd[1328]: Failed password for administrator from 14.66.203.246 port 59504 ssh2
+
+            // find busca el texto dentro de la linea.
+            // El comando lo encuentra y devuelve la posicion; si no, devuelve un valor que aqui
+            // se queda en -1. O sea: "¿esta linea es un fallo?"
+            int posFailed = linea.find("Failed password for ");
+            if (posFailed != -1) {
+
+                // La IP esta justo entre " from " y " port ",
+                // asi que buscamos donde esta cada uno
+                int posFrom = linea.find(" from ");
+                int posPort = linea.find(" port ");
+
+                // Comprobamos que esten los dos, por si la linea viene cortada
+                if (posFrom != -1 && posPort != -1) {
+
+                    // Recortamos la IP con substr(inicio, cuantas letras):
+                    // - empezamos en posFrom + 6, porque " from " ocupa 6
+                    //   caracteres y la IP va justo despues
+                    // - cogemos todas las letras que hay hasta " port "
+                    string ip = linea.substr(posFrom + 6, posPort - (posFrom + 6));
+
+                    // Miramos si esta IP ya la teniamos apuntada.
+                    // Si la encontramos guardamos en que posicion esta;
+                    // si no, encontradaEn se queda en -1
+                    int encontradaEn = -1;
+                    for (int i = 0; i < totalFallidas; i++) {
+                        if (ipsFallidas[i] == ip) {
+                            encontradaEn = i;
+                        }
+                    }
+
+                    if (encontradaEn != -1) {
+                        // Ya estaba: le sumamos un fallo mas
+                        numeroFallos[encontradaEn]++;
+                    } else {
+                        // Es nueva: la añadimos al final del vector con 1 fallo
+                        // y avanzamos el contador
+                        ipsFallidas.push_back(ip);
+                        numeroFallos.push_back(1);
+                        totalFallidas++;
+                    }
+                }
+            }
+
+            //ACCESOS CON EXITO (Si aciertas directamente no eres, si fallas mucho y aciertas si)
+            // Las lineas son de este estilo:
+            // Nov 03 03:21:53 server sshd[2693]: Accepted password for administrator from 14.66.203.246 port 49046 ssh2
+
+            int posAccepted = linea.find("Accepted password for ");
+            if (posAccepted != -1) {
+                int posFrom = linea.find(" from ");
+                int posPort = linea.find(" port ");
+
+                if (posFrom != -1 && posPort != -1) {
+                    // El usuario esta entre "Accepted password for "
+                    // (que ocupa 22 caracteres) y " from "
+                    string usuario = linea.substr(posAccepted + 22, posFrom - (posAccepted + 22));
+
+                    // La IP se saca igual que antes
+                    string ip = linea.substr(posFrom + 6, posPort - (posFrom + 6));
+
+                    // La hora empieza en la posicion 7 de la linea y
+                    // cogemos 5 caracteres: "Nov 03 03:21:53" -> "03:21"
+                    string hora = linea.substr(7, 5);
+
+                    // Lo añadimos todo al final de los vectores
+                    ipsQueEntran.push_back(ip);
+                    usuariosQueEntran.push_back(usuario);
+                    horasQueEntran.push_back(hora);
+                    totalExitos++;
+                }
+            }
+        }
+    }
+
+    archivo.close(); //PAara dejar de editar el archivo
+
+    // CRUZAR DATOS PARA ENCONTRAR AL ATACANTE
+    // El atacante tiene que cumplir dos cosas a la vez:
+    //- estar en la lista de IPs que fallan
+    //- estar tambien en la lista de IPs que consiguen entrar
+    // Y de todas las que cumplan eso, nos quedamos con la que mas
+    //fallos tenga. Asi descartamos:
+    // - los usuarios normales, que entran sin fallar o fallan poco
+    // - la IP que falla mucho pero nunca consigue entrar
+
+    string ipAtacante = "";
+    string usuarioAtacante = "";
+    string horaAtacante = "";
+    int maxFallos = 0;
+
+    // Comparamos cada IP que falla (i) con cada acceso con exito (j)
+    for (int i = 0; i < totalFallidas; i++) {
+        for (int j = 0; j < totalExitos; j++) {
+            // Si es la misma IP y tiene mas fallos que el maximo que
+            // llevabamos, de momento es nuestra sospechosa principal
+            if (ipsFallidas[i] == ipsQueEntran[j] && numeroFallos[i] > maxFallos) {
+                maxFallos = numeroFallos[i];
+                ipAtacante = ipsFallidas[i];
+                usuarioAtacante = usuariosQueEntran[j];
+                horaAtacante = horasQueEntran[j];
+            }
+        }
+    }
+
+    // MOSTRAR RESULTADO
+
+    cout << "Total de lineas leidas: " << totalLineas << "\n\n";
+
+    // Si ipAtacante sigue vacia es que no hemos encontrado a nadie
+    if (ipAtacante != "") {
+        cout << "IP del atacante:      " << ipAtacante << '\n';
+        cout << "Intentos fallidos:    " << maxFallos << '\n';
+        cout << "Hora de la intrusion: " << horaAtacante << '\n';
+        cout << "Usuario comprometido: " << usuarioAtacante << '\n';
+    } else {
+        cout << "No se ha encontrado ningun atacante.\n";
+    }
+
+    return 0;
+}
+```
+```
