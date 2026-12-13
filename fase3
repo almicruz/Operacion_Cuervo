@@ -1,0 +1,285 @@
+# Fase 3: Desenmascarar al atacante
+
+## 1. El problema
+
+En el mensaje que desciframos en la Fase 2, el atacante (Spectre9) presumía de haberse llevado la tabla de usuarios de la empresa. La hemos recuperado: es el volcado `fase3.dump`, con 20 cuentas en formato `usuario:salt:hash`, donde el hash es `SHA-256(salt + contraseña)`.
+
+Actuando como hackers éticos, nuestro trabajo era crackear esas contraseñas para medir el daño real y, sobre todo, encontrar la cuenta que el atacante se creó como puerta trasera. Esa cuenta es la prueba que lo delata y cierra el caso.
+
+## 2. Qué es una función hash
+
+Una función hash coge un texto de cualquier tamaño y devuelve siempre una cadena de longitud fija (en SHA-256, 64 caracteres hexadecimales). Tiene dos propiedades importantes:
+
+- **Es determinista:** el mismo texto da siempre el mismo hash.
+- **Es de un solo sentido:** a partir del hash no se puede volver al texto original. No existe una operación para "deshacer" un hash.
+
+Por eso las contraseñas no se guardan tal cual, sino que se guarda su hash. Así, si alguien roba la base de datos, no ve las contraseñas directamente. Como no se puede dar marcha atrás, la única forma de averiguar una contraseña es probar candidatas: calcular el hash de cada una y ver si coincide con el guardado. Eso es justo lo que hace nuestro ataque de diccionario.
+
+## 3. Por qué se usa un salt
+
+El salt es un texto aleatorio distinto para cada usuario que se añade a la contraseña antes de calcular el hash. En vez de guardar `SHA-256(contraseña)`, se guarda `SHA-256(salt + contraseña)`.
+
+Sirve para dos cosas:
+
+- **Dos usuarios con la misma contraseña tienen hashes distintos**, porque cada uno tiene un salt diferente. Sin salt, dos personas con la contraseña `123456` tendrían el mismo hash, y eso se nota a simple vista.
+- **Impide usar las webs de crackeo online.** Esas webs (y las llamadas *rainbow tables*) tienen guardados millones de hashes ya calculados de contraseñas comunes. Pero esos hashes son de la contraseña sola, sin salt. Como aquí el hash es de `salt + contraseña`, el resultado es completamente distinto y no está en ninguna de esas tablas. El atacante se ve obligado a calcular los hashes él mismo para cada salt, que es mucho más lento.
+
+El salt no es secreto (se guarda junto al hash), pero aun así obliga a atacar cada cuenta por separado.
+
+## 4. Cómo instalamos y enlazamos libsodium
+
+El enunciado obliga a usar una librería criptográfica real para el SHA-256, en vez de programarlo a mano. La regla de oro en seguridad es no inventarse tu propia criptografía, porque es muy fácil cometer errores. Usamos libsodium y su función `crypto_hash_sha256`.
+
+Para instalarla en Linux:
+
+```
+sudo apt-get install libsodium-dev
+```
+
+Y en el código la incluimos con:
+
+```cpp
+#include <sodium.h>
+```
+
+Lo importante es que, al compilar, hay que **enlazar** con la librería añadiendo `-lsodium` al final. Si no, el compilador no encuentra las funciones de libsodium y da error. Por eso nuestro Makefile lleva esa opción.
+
+## 5. Cómo programamos el ataque
+
+El programa funciona así:
+
+1. **Inicializa libsodium** con `sodium_init()`. Si falla, termina.
+2. **Abre `fase3.dump`** y lo lee línea a línea con `getline`. Cada línea es una cuenta.
+3. **Separa cada línea en `usuario:salt:hash`.** Buscamos los dos `:` con `find` y cortamos los tres trozos con `substr`, igual que hicimos en la Fase 1.
+4. **Ataque de diccionario para cada cuenta:** abrimos `passwords_fase3.txt` y probamos todas las contraseñas de la lista. Por cada una:
+    - Juntamos `salt + contraseña`.
+    - Calculamos su `SHA-256` con `crypto_hash_sha256`, que devuelve el hash en binario (32 bytes).
+    - Pasamos ese binario a texto hexadecimal con `sodium_bin2hex`, para poder compararlo con el hash del fichero.
+    - Si coincide, esa es la contraseña de la cuenta y paramos.
+5. **Detecta la cuenta del atacante:** si el nombre de usuario contiene el alias `Spectre9`, la marcamos como puerta trasera.
+6. **Imprime la tabla** con todas las cuentas y contraseñas, y al final destaca la cuenta del atacante.
+
+El programa recorre las 20 cuentas solo, sin que nosotros le digamos ninguna contraseña.
+
+## 6. Resultado
+
+Al ejecutar el programa obtuvimos esta tabla:
+
+| Usuario | Contraseña recuperada |
+|---------|-----------------------|
+| **spectre9_bk** | **123456** ← cuenta backdoor del atacante |
+| vidal | playa2024 |
+| esteban | tigger |
+| beltran | asdf |
+| nunez | champinon |
+| vega | calabaza1 |
+| ndiaz | malaga123 |
+| pardo | granada99 |
+| jimenez | cheese |
+| quintero | dota2 |
+| moya | 1234 |
+| herrera | oliva2024 |
+| iglesias | naruto |
+| reyes | tortilla1 |
+| soler | qwerty123 |
+| salas | starwars |
+| mtorres | pepper |
+| serrano | mustang |
+| canovas | pepino123 |
+| campos22 | bailey |
+
+Conseguimos crackear las 20 cuentas, lo que demuestra que todas usaban contraseñas débiles y comunes.
+
+### La cuenta del atacante
+
+| Dato | Resultado |
+|------|-----------|
+| Cuenta backdoor | `spectre9_bk` |
+| Contraseña | `123456` |
+
+La reconocimos porque su nombre de usuario lleva el alias `spectre9`, el mismo con el que firmó el mensaje de la Fase 2 (Spectre9). El `_bk` es de *backdoor* (puerta trasera). Esta cuenta es la prueba que delata al atacante y cierra el caso: se la creó para poder volver a entrar al servidor cuando quisiera.
+
+## 7. Compilación y ejecución
+
+A diferencia de las fases anteriores, aquí el Makefile tiene que enlazar con libsodium (`-lsodium`):
+
+```makefile
+cmake_minimum_required(VERSION 3.26.4)
+project(OPERACION_CUERVO_REAL)
+
+set(CMAKE_CXX_STANDARD 20)
+
+add_executable(FASE3 FASE3.cpp)
+
+target_include_directories(FASE3 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/libsodium/include")
+target_link_directories(FASE3 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/libsodium/lib")
+target_link_libraries(FASE3 PRIVATE sodium)
+
+```
+
+Los ficheros `fase3.dump` y `passwords_fase3.txt` tienen que estar en la misma carpeta desde la que se ejecuta el programa.
+
+## 8. Código fuente
+
+```cpp
+// Fase 3 - Operacion Cuervo
+// El atacante presumia de haberse llevado la tabla de usuarios de la
+// empresa. La hemos recuperado: es el volcado fase3.dump, con 20 cuentas
+// en formato usuario:salt:hash, donde el hash es SHA-256(salt + contraseña).
+// Este programa crackea las contraseñas con un ataque de diccionario y,
+// sobre todo, encuentra la cuenta que el atacante se creo como puerta
+// trasera (la reconocemos porque lleva su alias, Spectre9).
+
+#include <fstream>   // para leer los ficheros fase3.dump y passwords_fase3.txt
+#include <iostream>  // para imprimir la tabla final por consola
+#include <sodium.h>  // libreria criptografica obligatoria en la Fase 3
+#include <string>    // para manejar texto y cortar por los dos puntos ':'
+
+using namespace std;
+
+int main() {
+// INICIALIZAR LIBSODIUM
+// Siempre hay que llamar a sodium_init() antes de usar la libreria.
+// Si devuelve un numero negativo es que algo ha fallado
+if (sodium_init() < 0) {
+cerr << "Error: No se pudo inicializar libsodium.\n";
+return 1;
+}
+
+// Alias con el que firmo el atacante en la Fase 2. Lo guardamos en
+// mayuscula y en minuscula para reconocer su cuenta la escriban como la escriban
+string aliasMayus = "Spectre9";
+string aliasMinus = "spectre9";
+
+//ABRIR EL VOLCADO DE CREDENCIALES (fase3.dump)
+ifstream archivoDump("fase.dump");
+//CUIDADO CUIDADO YO TOCANDO COSAS PARA QUE EL LUBSODIUM ME FUNCIONASE LE CAMBIE EL NOMBRE AL ARCHIVO
+//SI ESTAS EJECUTANDO SEGURAMENTE TE DIGA QUE NO LO ENCUENTRA, PONLE EL 3 fase3.dump
+
+if (!archivoDump) {
+cerr << "Error: No se pudo abrir fase3.dump (tiene que estar en la misma carpeta)\n";
+return 1;
+}
+
+// Cabecera de la tabla que vamos a imprimir
+cout << "                                                                    \n";
+cout << "USUARIO\t\t\tCONTRASENA RECUPERADA\n";
+cout << "                                                                    \n";
+
+string lineaDump;
+string usuarioBackdoor = "";   // aqui guardaremos la cuenta del atacante
+string passwordBackdoor = "";  // y su contraseña
+
+// RECORRER AUTOMATICAMENTE LAS 20 CUENTAS DEL VOLCADO
+// Cada vuelta del while coge una linea (una cuenta) del fichero
+while (getline(archivoDump, lineaDump)) {
+// Si la linea acaba en \r (salto de linea de Windows), lo quitamos
+if (lineaDump.length() > 0 && lineaDump[lineaDump.length() - 1] == '\r') {
+lineaDump = lineaDump.substr(0, lineaDump.length() - 1);
+}
+
+// Si la linea esta vacia, pasamos a la siguiente
+if (lineaDump.length() == 0) {
+continue;
+}
+
+// SEPARAR LA LINEA EN: usuario : salt : hash
+// Buscamos la posicion de los dos puntos. find(':') da el primero,
+// y find(':', primerDosPuntos + 1) busca el siguiente empezando
+// justo despues del primero
+int primerDosPuntos = lineaDump.find(':');
+int segundoDosPuntos = lineaDump.find(':', primerDosPuntos + 1);
+
+// Si la linea no tiene los dos ':', esta mal formada y la saltamos
+if (primerDosPuntos == -1 || segundoDosPuntos == -1) {
+continue;
+}
+
+// Cortamos los tres trozos con substr, igual que haciamos en la Fase 1:
+// - usuario: desde el principio hasta el primer ':'
+// - salt: entre el primer ':' y el segundo
+// - hash: desde el segundo ':' hasta el final
+string usuario = lineaDump.substr(0, primerDosPuntos);
+string salt = lineaDump.substr(primerDosPuntos + 1, segundoDosPuntos - (primerDosPuntos + 1));
+string hashGuardado = lineaDump.substr(segundoDosPuntos + 1);
+
+// ATAQUE DE DICCIONARIO PARA ESTA CUENTA
+// Abrimos la lista de contraseñas comunes y las probamos una a una
+ifstream archivoPass("passwords_fase3.txt");
+
+if (!archivoPass) {
+cerr << "Error: No se pudo abrir passwords_fase3.txt\n";
+return 1;
+}
+
+string passwordProbada;
+string passwordEncontrada = "[NO ENCONTRADA]";
+
+// Probamos todas las contraseñas de la lista contra esta cuenta
+while (getline(archivoPass, passwordProbada)) {
+// Quitamos el posible \r de Windows al final
+if (passwordProbada.length() > 0 && passwordProbada[passwordProbada.length() - 1] == '\r') {
+passwordProbada = passwordProbada.substr(0, passwordProbada.length() - 1);
+}
+
+// 1. Juntamos salt + contraseña candidata, en ese orden,
+//    porque el hash guardado es SHA-256(salt + contraseña)
+string textoACifrar = salt + passwordProbada;
+
+// 2. Reservamos un array de 32 bytes, que es lo que ocupa un
+//    hash SHA-256 en binario (crypto_hash_sha256_BYTES vale 32)
+unsigned char hashBinario[crypto_hash_sha256_BYTES];
+
+// 3. Calculamos el SHA-256 con la funcion de libsodium.
+//    Le pasamos: donde guardar el resultado, el texto a cifrar
+//    (convertido a bytes con c_str()) y su longitud
+crypto_hash_sha256(
+hashBinario,
+(const unsigned char*)textoACifrar.c_str(),
+textoACifrar.length()
+);
+
+// 4. El hash del fichero esta escrito en hexadecimal (texto),
+//    pero el que acabamos de calcular esta en binario. Para
+//    poder compararlos, pasamos el binario a texto hexadecimal.
+//    Ocupa el doble + 1 (cada byte son 2 letras hex, +1 por el final)
+char hashHex[crypto_hash_sha256_BYTES * 2 + 1];
+sodium_bin2hex(hashHex, sizeof(hashHex), hashBinario, crypto_hash_sha256_BYTES);
+
+// 5. Si el hash que hemos calculado coincide con el guardado,
+//    es que esta contraseña es la correcta para esta cuenta
+if (string(hashHex) == hashGuardado) {
+passwordEncontrada = passwordProbada;
+break; // ya la tenemos, no hace falta seguir probando
+}
+}
+
+archivoPass.close();
+
+// IMPRIMIR EL RESULTADO Y DETECTAR LA CUENTA DEL ATACANTE
+// Si el nombre de usuario contiene el alias Spectre9, es su puerta trasera
+if (usuario.find(aliasMayus) != -1 || usuario.find(aliasMinus) != -1) {
+usuarioBackdoor = usuario;
+passwordBackdoor = passwordEncontrada;
+cout << usuario << "\t\t" << passwordEncontrada << "   <-- [CUENTA BACKDOOR DEL ATACANTE]\n";
+} else {
+cout << usuario << "\t\t" << passwordEncontrada << '\n';
+}
+}
+
+archivoDump.close();
+
+//  RESUMEN FINAL CON LA CUENTA QUE CIERRA EL CASO
+cout << "                                          \n\n";
+
+if (usuarioBackdoor != "") {
+cout << " PRUEBA FINAL DEL CASO (FASE 3)\n";
+cout << "Cuenta backdoor: " << usuarioBackdoor << '\n';
+cout << "Contrasena:      " << passwordBackdoor << '\n';
+} else {
+cout << "No se encontro ninguna cuenta con el alias Spectre9.\n";
+}
+
+return 0;
+}
+```
