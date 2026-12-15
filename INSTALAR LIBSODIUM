@@ -1,0 +1,14 @@
+¿Cómo he instalado la librería?
+
+Con esto comienzo a narrar lo que ha sido mi odisea.
+
+Partiremos de que estaba de viaje durante las semanas entre el final de clases prácticas y la entrega del trabajo; y tuve que trabajar con un ordenador que no es mio, por lo que estaba algo más limitada (este apunte lo entenderemos más adelante).
+
+Comencé intentando instalar la librería desde CLion, cosa que era lo más sencillo a mi parecer, pero al intentarlo me salía un mensaje de que ya tenía otras librerías que se superponen a esa, por lo que no la instalaba, y claro, sin ser mi ordenador tampoco quise realizar excesivos cambios.
+Por lo que acudí a mi sistema de confianza: Google. Y busque cómo instalarla. Las instrucciones eran sencillas, tenía que buscar la página oficial de libsodium, descargar el último archivo (por usar la versión más actualizada) que llevase mingw.tar.gz, tenía que llevarlo todo, ya que perdí tiempo descargando solo los últimos archivos y comprobando porque no servían realmente sin eso (AVISO: estoy trabajando en Windows).
+Una vez descargado descomprimimos el archivo comprimido, y nos saldrá elección entre arquitectura de 64 bits o 32 bits, yo en mi caso señalé 64 bits; al entrar deberíamos encontrar si lo hemos hecho bien, tres directorios: include, bin y lib. Si todo está bien, nos metemos en bin y encontramos libsodium.dll, copiamos la librería dinámica y la llevamos a la carpeta del CMakeLists.txt (o directorio de compilación de CMake) y ya debería dejarnos compilar y ejecutarlo perfectamente.
+
+En mi caso tuve un problema, y es que el código me daba error, tuve que cambiar el objetivo ejecutable (target / configuración de ejecución), en el botón de ejecutar de CLion, me metí en opciones y vi qué target se estaba compilando y con qué working directory (directorio de trabajo) estaba trabajando, y metí fase 3 como el objetivo único con el que trabajar, y así funcionó, y dejaron de ejecutarse los otros dos archivos.
+No olvidar nunca que en Work directory debemos tener la carpeta donde se encuentran nuestros archivos con lo que trabaja cada programa.
+
+También hice mas pruebas de meter libsodium.dll en varias carpetas, y los propios archivos de la fase tres en el MCMakeList.txt, además de intentar cambiar el McMakeList con todo tipo de cosas que me iban saliendo en internet.
